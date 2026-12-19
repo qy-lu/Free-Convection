@@ -10,6 +10,8 @@ Usage:
     python scripts/view_pvd.py cpu_1r_bottom_40x40x40_3   # find convection.pvd under out/<name>/
     python scripts/view_pvd.py out.pvd --field T  # choose the scalar field (default: T)
     python scripts/view_pvd.py out.pvd --mode band --step -1 --screenshot band.png   # one image, no window
+    python scripts/view_pvd.py out.pvd --mesh part.stl    # same coordinates and units as the PVD
+    python scripts/view_pvd.py JOB_DIRECTORY              # CandleFlow mesh and flow playback
 
 Window:
     left panel  : view mode (Slices / Band), time step slider, play / pause, slice positions,
@@ -24,6 +26,7 @@ Modes:
 import argparse
 import glob
 import os
+from pathlib import Path
 import sys
 
 import numpy as np
@@ -57,36 +60,20 @@ class Scene:
 
     MODES = ("slice", "band")
 
-    def __init__(self, path, field="T", mode="slice"):
+    def __init__(self, path, field="T", mode="slice", meshes=()):
         self.path = path
         self.field = field
         self.mode = mode
         self.index = 0
         self.plotter = None
-        reader = pv.PVDReader(path)
-        self.times = list(reader.time_values) or [0.0]
-
-        # read every time step once into a 3D numpy array (x fastest, as in VTK)
-        print(f"Loading {len(self.times)} time steps ...", flush=True)
-        self.frames = []
-        for i, t in enumerate(self.times):
-            reader.set_active_time_value(t)
-            mesh = first_block(reader.read())
-            if i == 0:
-                if not isinstance(mesh, pv.ImageData):
-                    raise SystemExit("Only ImageData (.vti) time series are supported.")
-                if field not in mesh.point_data:
-                    raise SystemExit(f"Field '{field}' not found as point data. "
-                                     f"Available fields: {', '.join(mesh.array_names)}")
-                self.dims = tuple(mesh.dimensions)
-                self.origin = np.array(mesh.origin, dtype=float)
-                self.spacing = np.array(mesh.spacing, dtype=float)
-            self.frames.append(np.asarray(mesh.point_data[field]).reshape(self.dims, order="F").copy())
-        print("done.", flush=True)
+        self.reader = pv.PVDReader(path)
+        self.times = list(self.reader.time_values) or [0.0]
+        self.meshes = meshes
+        self.frame = self.read_frame(0)
 
         self.grid = pv.ImageData(dimensions=self.dims, origin=self.origin, spacing=self.spacing)
-        self.grid.point_data[field] = self.frames[0].ravel(order="F")
-        lo, hi = float(self.frames[0].min()), float(self.frames[0].max())
+        self.grid.point_data[field] = self.frame.ravel(order="F")
+        lo, hi = float(self.frame.min()), float(self.frame.max())
         self.clim = (lo, hi)
         span = hi - lo if hi > lo else 1.0
         self.band_value = 0.5 * (lo + hi)
@@ -108,11 +95,28 @@ class Scene:
         self.static_done = False
 
     # ---------- geometry ----------
+    def read_frame(self, i):
+        # Keep a single field in memory even for multi-gigabyte collections.
+        self.reader.set_active_time_value(self.times[i])
+        mesh = first_block(self.reader.read())
+        if not isinstance(mesh, pv.ImageData):
+            raise ValueError("Only ImageData (.vti) time series are supported.")
+        if self.field not in mesh.point_data:
+            raise ValueError(f"Field '{self.field}' not found in {', '.join(mesh.array_names)}")
+        if not hasattr(self, "dims"):
+            self.dims = tuple(mesh.dimensions)
+            self.origin = np.asarray(mesh.origin, dtype=float)
+            self.spacing = np.asarray(mesh.spacing, dtype=float)
+        if (tuple(mesh.dimensions) != self.dims or not np.allclose(mesh.origin,self.origin)
+                or not np.allclose(mesh.spacing,self.spacing)):
+            raise ValueError("Changing grid geometry is not supported for PVD playback.")
+        return np.asarray(mesh.point_data[self.field]).reshape(self.dims, order="F").copy()
+
     def coord(self, axis, i):
         return self.origin[axis] + i * self.spacing[axis]
 
     def update_plane(self, a):
-        T = self.frames[self.index]
+        T = self.frame
         i = self.slice_index[a]
         plane = self.planes[a]
         o = self.origin.copy()
@@ -123,7 +127,7 @@ class Scene:
         plane.Modified()
 
     def update_band(self):
-        self.grid.point_data[self.field][:] = self.frames[self.index].ravel(order="F")
+        self.grid.point_data[self.field][:] = self.frame.ravel(order="F")
         self.grid.Modified()
         levels = [self.band_value - self.band_tol, self.band_value + self.band_tol]
         iso = self.grid.contour(isosurfaces=levels, scalars=self.field, method="flying_edges",
@@ -147,6 +151,9 @@ class Scene:
             plotter.set_background(BG_BOTTOM, top=BG_TOP)
             plotter.enable_anti_aliasing("fxaa")
             plotter.add_mesh(self.grid.outline(), color=OUTLINE, line_width=1.2, name="outline")
+            for index, path in enumerate(self.meshes):
+                plotter.add_mesh(pv.read(path), name=f"mesh-{index}", color="#376295",
+                                 opacity=0.85, smooth_shading=True)
             plotter.add_axes(color=TEXT)
             self.static_done = True
         kw = dict(scalars=self.field, clim=self.clim, cmap=CMAP,
@@ -167,7 +174,10 @@ class Scene:
         self.build(self.plotter)
 
     def set_index(self, i):
-        self.index = int(i) % len(self.times)
+        index = int(i) % len(self.times)
+        if index != self.index:
+            self.frame = self.read_frame(index)
+            self.index = index
         self.update_data()
         self.plotter.render()
 
@@ -215,7 +225,7 @@ QDoubleSpinBox, QSpinBox {{ background: white; border: 1px solid #d5dbe3; border
 """
 
 
-def run_gui(path, field, mode, step):
+def run_gui(path, field, mode, step, meshes=()):
     os.environ.setdefault("QT_API", "pyside6")
     from pyvistaqt import QtInteractor
     from qtpy import QtCore, QtGui, QtWidgets
@@ -229,7 +239,7 @@ def run_gui(path, field, mode, step):
         if not path:
             sys.exit("No file selected.")
 
-    scene = Scene(path, field, mode)
+    scene = Scene(path, field, mode, meshes)
     nsteps = len(scene.times)
     FINE = 1000   # float sliders are integer QSliders with this many steps
 
@@ -466,8 +476,8 @@ def run_gui(path, field, mode, step):
     return app, win, scene, plotter
 
 
-def run_screenshot(path, field, mode, step, filename, scale=2):
-    scene = Scene(path, field, mode)
+def run_screenshot(path, field, mode, step, filename, scale=2, meshes=()):
+    scene = Scene(path, field, mode, meshes)
     plotter = pv.Plotter(off_screen=True, window_size=(1400, 900))
     scene.build(plotter)
     plotter.view_isometric()
@@ -499,25 +509,53 @@ def resolve_path(arg):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Interactive viewer for .pvd time series")
+    parser = argparse.ArgumentParser(description="Interactive viewer for CandleFlow jobs and PVD time series")
     parser.add_argument("path", nargs="?",
                         help=".pvd file, a folder, or a run name such as free_convection_3d_xpu_mpi "
                              "(looked up in out/<name>/); a file dialog opens if omitted")
     parser.add_argument("--field", default="T", help="scalar field to show (default: T)")
-    parser.add_argument("--mode", default="slice", choices=list(Scene.MODES), help="view mode at start")
-    parser.add_argument("--step", type=int, default=0,
-                        help="time step index at start (default 0, negative counts from the end)")
+    parser.add_argument("--mesh", action="append", default=[], help="overlay a static mesh in PVD coordinates")
+    parser.add_argument("--mode", choices=[*Scene.MODES,"volume","iso","arrows","mesh"])
+    parser.add_argument("--step", type=int, help="frame index (negative counts from the end)")
     parser.add_argument("--screenshot", metavar="FILE",
                         help="render the start view to an image file and exit (no window)")
     args = parser.parse_args()
 
+    if args.path and (Path(args.path)/"job.json").is_file():
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from candle.results import Result
+        from candle.viewer import FIELDS, screenshot
+        mode = args.mode or "volume"
+        field = "rise" if args.field == "T" else args.field
+        if mode=="band" or field not in FIELDS or args.mesh:
+            parser.error("For CandleFlow use its embedded meshes, --mode iso and a field in " + ", ".join(FIELDS))
+        job = Path(args.path)
+        step = args.step if args.step is not None else -1
+        if args.screenshot:
+            screenshot(Result(job),step,args.screenshot,mode,field)
+        else:
+            from candle.studio import application, Studio
+            app = application()
+            win = Studio(job=job)
+            win.playback.field.setCurrentIndex(win.playback.field.findData(field))
+            win.playback.mode.setCurrentIndex(win.playback.mode.findData(mode))
+            if win.playback.times:
+                win.playback.seek(step % len(win.playback.times))
+            win.show()
+            app.exec()
+        return
+
+    if args.mode and args.mode not in Scene.MODES:
+        parser.error("Use slice or band for legacy PVD input")
+    args.mode = args.mode or "slice"
+    args.step = args.step or 0
     path = resolve_path(args.path) if args.path else None
     if args.screenshot:
         if path is None:
             sys.exit("--screenshot needs a path.")
-        run_screenshot(path, args.field, args.mode, args.step, args.screenshot)
+        run_screenshot(path, args.field, args.mode, args.step, args.screenshot, meshes=args.mesh)
     else:
-        app, win, scene, plotter = run_gui(path, args.field, args.mode, args.step)
+        app, win, scene, plotter = run_gui(path, args.field, args.mode, args.step, args.mesh)
         app.exec()
 
 

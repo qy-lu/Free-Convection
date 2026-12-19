@@ -1,4 +1,6 @@
-# Model and numerical method
+# Legacy Stokes model and numerical method
+
+For the candle and rotor see [CandleFlow](../README.md).
 
 ## Equations
 
@@ -83,7 +85,7 @@ $$
 $$
 
 The inner iteration uses four fused kernels (stress, residual, search direction and velocity update, velocity
-boundary conditions), documented in [md/kernels_3d.md](md/kernels_3d.md).
+boundary conditions) in [src/kernels_3d.jl](../src/kernels_3d.jl).
 
 ## Solver versions
 

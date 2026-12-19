@@ -1,7 +1,13 @@
 *.sh text eol=lf
 *.jl text eol=lf
+*.cmd text eol=crlf
+*.py text eol=lf
+*.svg text eol=lf
 *.md text eol=lf
 *.csv text eol=lf
+*.yml text eol=lf
+*.json text eol=lf
+*.txt text eol=lf
 *.vti binary
 *.mp4 binary
 *.png binary

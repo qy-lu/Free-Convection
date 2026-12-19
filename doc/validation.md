@@ -1,4 +1,6 @@
-# Validation
+# Validation of the legacy Stokes solver
+
+For the candle and rotor see [CandleFlow](../README.md).
 
 ## A 300-step run
 
@@ -73,51 +75,7 @@ Not part of the assignment: in a 2:1 box with free slip everywhere, the conducti
 
 Each resolution ran on one GH200 on Daint in 4 to 10 minutes.
 
-## Tests
-
-The tests are built in three layers: single kernels against inputs whose discrete result is known exactly, short end-to-end runs of the whole solver, and a GPU run against a stored CPU reference. Layers 1 and 2 run on GitHub Actions on every push and pull request; the GPU test is run by hand.
-
-### Kernels ([test/runtests.jl](../test/runtests.jl), [test/kernels_extra.jl](../test/kernels_extra.jl))
-
-All kernel tests use an 11 × 9 × 8 grid, with three different sizes so that swapped indices show up.
-
-| Test | Input | Must hold |
-|---|---|---|
-| Stresses and residual | linear velocity $v_x = ax + sy$, $v_y = by$, $v_z = cz$, linear $P_0$ | $\nabla\cdot\mathbf v = a+b+c$, $P = P_0 - \delta(a+b+c)$, $\tau_{xx} = 2\eta a$ etc., $\tau_{xy} = \eta s$, $\tau_{xz} = \tau_{yz} = 0$; the residual reduces to $-\partial P/\partial x$ and $\rho g\alpha T$ |
-| Buoyancy | random $T$, no flow | $R_y$ equals $\rho g\alpha$ times $T$ averaged to the $y$ faces |
-| Fused stress kernel | random velocity and pressure | equals the old strain-rate + stress kernels to $10^{-13}$ |
-| Fused velocity update | random fields | equals the old preconditioner + search direction + velocity update to $10^{-13}$ |
-| Velocity BC | random velocity | parallel `boundary_V!` equals the old face-by-face version bit by bit; with MPI face flags only real walls are written |
-| Advection at rest | random $T$, $\mathbf v = 0$ | $T$ unchanged |
-| Uniform advection | uniform $T$ and $\mathbf v$ | $T$ unchanged (inflow = outflow) |
-| Upwinding | hot/cold step, $\pm u$ in each direction | only the first downstream cell changes, by exactly $u\Delta t/\Delta x$ |
-| CFL positivity | one hot cell, outflow in three directions | $T \ge 0$ and heat conserved with the 3D CFL step (the old step $1/2.1$ made it negative) |
-| Conservation | random $T$ and $\mathbf v$, zero velocity on the walls | total heat in the interior unchanged |
-| Diffusion, linear $T$ | $T = gx + 0.5$ | flux $= -\lambda g$, $T$ unchanged |
-| Diffusion, hot cell | one hot cell, diffusive step limit | spreads, $T \ge 0$, heat conserved |
-| Heat source | uniform $T$, source $H$ | rises by exactly $\Delta t\,H$ |
-| Conductive parabola | internal-heating steady state | unchanged |
-| Helpers | rates, dot products | $\Delta t = 0.9/\sum$ rates; damping keeps $\beta$ for a zero search direction; NaN, ∞ and negative inputs throw |
-
-### End-to-end runs ([test/](../test/), `smoke_*.jl`)
-
-| Test | Run | Must hold |
-|---|---|---|
-| Single device | `solver_xpu.jl`, 16³, 3 steps | every solve converges below $10^{-8}$, $T$ finite and within $\pm\Delta T/2$ |
-| Zero buoyancy | alternating $T$ layers | fluid stays at rest, centre value changes only by diffusion, to exactly $0.5(1 - 4/6.1)$ |
-| First MPI version | `solver_mpi_baseline.jl`, 1 rank | same iteration count as the single-device run, $T$ equal to $10^{-10}$ |
-| Temperature BC | final solver | right values on top, bottom and insulating walls for each heating mode |
-| Pure conduction | linear profile between the plates | unchanged, $\mathrm{Nu} = 1$ to $10^{-13}$, no lateral flux |
-| Bottom heating | final solver, 1 rank | converges, wall flux exactly 0, $T$ within $\pm\Delta T/2$, top at $-\Delta T/2$ |
-| Communication hiding | with and without `@hide_communication` | same iteration count, $T$ equal to $10^{-12}$ |
-| Heating modes | `bottom`, `internal`, `mixed` | `bottom` ignores `Hstar`; `internal` has a zero-flux bottom and zero wall flux |
-| Domain decomposition | 66 × 34 × 34 on 1 rank vs. 2 ranks | equal to $10^{-8}$ with and without hiding (not exact, because global sums run in a different order) |
-
-The decomposition test found a missing temperature halo exchange between advection and diffusion, which is now fixed.
-
-### GPU ([test/smoke_gpu.jl](../test/smoke_gpu.jl))
-
-The final solver on one CUDA GPU (40³, 3 steps) must match a stored CPU reference ([test/reference_solution.jl](../test/reference_solution.jl)): the physical time to $10^{-8}$, three probe values of $T$ to $10^{-9}$ and the norm of $T$, with zero wall flux and converged solves.
+The original kernel checks remain in [test/runtests.jl](../test/runtests.jl).
 
 ## Reproduce
 

@@ -43,3 +43,12 @@ out/
 
 *.o
 *.e
+
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+*.candle
+*.chk
+*.f16
+*.f32

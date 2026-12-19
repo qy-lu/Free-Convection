@@ -1,4 +1,4 @@
-# Solver tolerance and precision
+# Legacy Stokes solver tolerance and precision
 
 This study measures the accuracy lost by stopping the Stokes iterations earlier or by storing the fields in
 Float32. We ran the single-device solver ([benchmark/tolerance_study.jl](../benchmark/tolerance_study.jl)) on a 64³ grid

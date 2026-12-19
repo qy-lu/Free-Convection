@@ -1,4 +1,4 @@
-# GPU performance
+# Legacy Stokes solver GPU performance
 
 All measurements use Float64 and were taken in early December 2026, before the final fixes to the time step,
 the insulating boundaries and the damping update. The raw data are in `results/`.

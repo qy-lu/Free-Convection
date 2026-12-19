@@ -1,4 +1,6 @@
-# Data
+# Archived Stokes solver data
+
+For the candle and rotor see [CandleFlow](../README.md).
 
 | Folder | Content | Plot script in `scripts/plotting/` |
 |---|---|---|
